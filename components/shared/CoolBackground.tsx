@@ -96,10 +96,16 @@ type CanCfg = {
   opacity: number
 }
 
+// All cans share identical spin speed + direction; phaseDeg is set per-can
+// at render time (120° apart for 3, 180° for 2-on-mobile) so at least one
+// logo is always camera-facing.
+const SHARED_SPIN_DUR = 22
+const SHARED_ENERGY   = 50
+
 const CAN_CONFIGS: CanCfg[] = [
-  { style: { top: '10%', left: '6%' },    w: 110, h: 308, bobAnim: 'bottle-bob1 9s ease-in-out infinite',  vibe: 'Ad', energy: 55, density: 'Structural', spinDir:  1, spinDur: 18, parallax: 1.0,  opacity: 0.92 },
-  { style: { top: '38%', right: '5%' },   w: 138, h: 386, bobAnim: 'bottle-bob2 11s ease-in-out infinite', vibe: 'Ad', energy: 40, density: 'Structural', spinDir: -1, spinDur: 22, parallax: 0.6,  opacity: 0.82 },
-  { style: { bottom: '12%', left: '34%'}, w: 84,  h: 236, bobAnim: 'bottle-bob3 8s ease-in-out infinite',  vibe: 'Ad', energy: 65, density: 'Structural', spinDir:  1, spinDur: 26, parallax: 0.35, opacity: 0.7  },
+  { style: { top: '10%', left: '6%' },    w: 110, h: 308, bobAnim: 'bottle-bob1 9s ease-in-out infinite',  vibe: 'Ad', energy: SHARED_ENERGY, density: 'Structural', spinDir: 1, spinDur: SHARED_SPIN_DUR, parallax: 1.0,  opacity: 0.92 },
+  { style: { top: '38%', right: '5%' },   w: 138, h: 386, bobAnim: 'bottle-bob2 11s ease-in-out infinite', vibe: 'Ad', energy: SHARED_ENERGY, density: 'Structural', spinDir: 1, spinDur: SHARED_SPIN_DUR, parallax: 0.6,  opacity: 0.82 },
+  { style: { bottom: '12%', left: '34%'}, w: 84,  h: 236, bobAnim: 'bottle-bob3 8s ease-in-out infinite',  vibe: 'Ad', energy: SHARED_ENERGY, density: 'Structural', spinDir: 1, spinDur: SHARED_SPIN_DUR, parallax: 0.35, opacity: 0.7  },
 ]
 
 export function CoolBackground() {
@@ -182,6 +188,7 @@ export function CoolBackground() {
                 density={cfg.density}
                 spinDir={cfg.spinDir}
                 spinDur={cfg.spinDur}
+                phaseDeg={(360 / cans.length) * i}
               />
             </div>
           )

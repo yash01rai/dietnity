@@ -10,15 +10,18 @@ interface Props {
   height: number
   vibe?: Vibe
   energy?: number
+  /** Retained for API compatibility; ignored in silhouette mode. */
   density?: Density
   spinDir?: 1 | -1
   spinDur?: number
+  /** Initial rotation offset in degrees (used to phase-stagger multiple cans). */
+  phaseDeg?: number
 }
 
-const VIBES: Record<Vibe, { col: [number, number, number]; back: number }> = {
-  Ad:        { col: [1.0, 1.0, 1.0],   back: 0.12 },
-  Blueprint: { col: [0.55, 0.80, 1.0], back: 0.20 },
-  Ghost:     { col: [0.82, 0.96, 1.0], back: 0.03 },
+const VIBES: Record<Vibe, { col: [number, number, number] }> = {
+  Ad:        { col: [1.0, 1.0, 1.0] },
+  Blueprint: { col: [0.55, 0.80, 1.0] },
+  Ghost:     { col: [0.82, 0.96, 1.0] },
 }
 
 export function DietCokeCan({
@@ -26,9 +29,9 @@ export function DietCokeCan({
   height,
   vibe = 'Ad',
   energy = 60,
-  density = 'Structural',
   spinDir = 1,
   spinDur = 18,
+  phaseDeg = 0,
 }: Props) {
   const hostRef = useRef<HTMLDivElement | null>(null)
 
@@ -67,122 +70,138 @@ export function DietCokeCan({
     const camera = new THREE.PerspectiveCamera(28, NW / NH, 0.1, 100)
     camera.position.set(0, 0, 6)
 
-    const lineMat = new THREE.ShaderMaterial({
+    const canGroup = new THREE.Group()
+    scene.add(canGroup)
+
+    // ── Slim Diet Coke profile (matches original HTML) ──
+    // Open profile (no centerline closing points → no flat top/bottom caps).
+    // Tight shoulder so the top slant ends sooner; matches slim Diet Coke 330ml.
+    const R = 0.5
+    const TOP_Y = 1.190, TOP_R = 0.388
+    const BOT_Y = -1.40, BOT_R = 0.220
+    const profile: [number, number][] = [
+      [BOT_Y,  BOT_R],
+      [-1.380, 0.440],
+      [-1.300, R],
+      [-1.255, R],
+      [ 1.080, R],
+      [ 1.115, 0.475],
+      [ 1.155, 0.420],
+      [ 1.180, 0.395],
+      [TOP_Y,  TOP_R],
+    ]
+
+    // ── Fresnel rim shader: white outline at silhouette, transparent body ──
+    const vibePreset = VIBES[vibe]
+    const rimMat = new THREE.ShaderMaterial({
       uniforms: {
-        uColor:     { value: new THREE.Vector3(1, 1, 1) },
-        uBackAlpha: { value: 0.12 },
+        uColor:    { value: new THREE.Vector3(...vibePreset.col) },
+        uPower:    { value: 2.2 },
+        uStrength: { value: 1.15 },
       },
       vertexShader: `
-        varying float vViewZ;
+        varying vec3 vNormalView;
+        varying vec3 vPosView;
         void main() {
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          vViewZ = mv.z;
+          vPosView = mv.xyz;
+          vNormalView = normalize(normalMatrix * normal);
           gl_Position = projectionMatrix * mv;
         }
       `,
       fragmentShader: `
-        uniform vec3 uColor;
-        uniform float uBackAlpha;
-        varying float vViewZ;
+        uniform vec3  uColor;
+        uniform float uPower;
+        uniform float uStrength;
+        varying vec3 vNormalView;
+        varying vec3 vPosView;
         void main() {
-          float t = smoothstep(-6.65, -5.35, vViewZ);
-          gl_FragColor = vec4(uColor, mix(uBackAlpha, 1.0, t));
+          vec3 V = normalize(-vPosView);
+          float fres = 1.0 - abs(dot(normalize(vNormalView), V));
+          // Hard-edge silhouette: only the grazing band renders, flat white.
+          if (fres < 0.74) discard;
+          gl_FragColor = vec4(uColor, 1.0);
         }
       `,
       transparent: true,
+      side: THREE.DoubleSide,
       depthTest: false,
       depthWrite: false,
     })
 
-    const canGroup = new THREE.Group()
-    scene.add(canGroup)
+    // LatheGeometry revolves the profile around the Y axis.
+    // Three.js wants [x=radius, y, z=0] points.
+    const latheProfile = profile.map(([y, r]) => new THREE.Vector2(r, y))
+    const lathe = new THREE.LatheGeometry(latheProfile, 128)
+    const canMesh = new THREE.Mesh(lathe, rimMat)
+    canGroup.add(canMesh)
 
-    const mkRing = (y: number, r: number, segs = 128) => {
-      const pts = Array.from({ length: segs + 1 }, (_, i) => {
-        const a = (i / segs) * Math.PI * 2
-        return new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r)
-      })
-      return new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), lineMat)
+    // Top rim + bottom base ring as small 3D tori so they pick up the
+    // same fresnel silhouette as the body and read as solid white arcs
+    // (real cans have a visible rim lip and a base curl).
+    const mkRim = (y: number, r: number, tube: number) => {
+      const geom = new THREE.TorusGeometry(r, tube, 16, 128)
+      const m = new THREE.Mesh(geom, rimMat)
+      m.position.y = y
+      m.rotation.x = Math.PI / 2
+      return m
     }
-    const mkLine = (pts: THREE.Vector3[]) =>
-      new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), lineMat)
+    canGroup.add(mkRim(TOP_Y, TOP_R, 0.025)) // top rim lip
+    canGroup.add(mkRim(BOT_Y, BOT_R, 0.025)) // bottom base curl
 
-    const R = 0.5
-    const profile: [number, number][] = [
-      [-1.40, 0.001],
-      [-1.40, 0.220],
-      [-1.380, 0.440],
-      [-1.300, R],
-      [-1.255, R],
-      [ 1.010, R],
-      [ 1.075, 0.488],
-      [ 1.175, 0.440],
-      [ 1.260, 0.396],
-      [ 1.300, 0.388],
-      [ 1.300, 0.001],
-    ]
+    // Height-only 10% reduction; full width/depth.
+    canGroup.scale.set(1, 0.9, 1)
 
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * Math.PI * 2
-      canGroup.add(mkLine(
-        profile.map(([y, r]) => new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r))
-      ))
-    }
-
-    canGroup.add(mkRing(-1.40, 0.220))
-    for (let i = 0; i < 4; i++) {
-      const a = (i / 4) * Math.PI * 2
-      canGroup.add(mkLine([
-        new THREE.Vector3(0, 1.30, 0),
-        new THREE.Vector3(Math.cos(a) * 0.388, 1.30, Math.sin(a) * 0.388),
-      ]))
-    }
-    for (let i = 0; i < 4; i++) {
-      const a = (i / 4) * Math.PI * 2
-      canGroup.add(mkLine([
-        new THREE.Vector3(0, -1.40, 0),
-        new THREE.Vector3(Math.cos(a) * 0.220, -1.40, Math.sin(a) * 0.220),
-      ]))
-    }
-
-    const rBase = [mkRing(-0.82, R), mkRing(0.82, R)]
-    const rStructural = [
-      mkRing(-1.255, R),
-      mkRing( 1.010, R),
-      mkRing( 1.260, 0.396),
-      mkRing( 1.300, 0.388),
-    ]
-    const rGrid: THREE.Line[] = []
-    for (let y = -1.10; y <= 1.01; y += 0.22) {
-      rGrid.push(mkRing(parseFloat(y.toFixed(3)), R))
-    }
-    rGrid.push(mkRing(1.075, 0.488))
-    rGrid.push(mkRing(1.175, 0.440))
-    ;[...rBase, ...rStructural, ...rGrid].forEach(r => canGroup.add(r))
-
-    // Logo
+    // ── Logo texture (only in 'Ad' vibe) ──
+    // Matches modern Diet Coke can layout:
+    //   • Bold sans "Coke" sits UP near the top of the can
+    //   • Cursive "Diet" tucks upper-right above the 'k'
+    //   • Tagline + signature ride low near the bottom
+    // All artwork centered horizontally at LW*0.5 so it lands on the
+    // camera-facing face of the cylinder and reads without rotation.
     const LW = 2048, LH = 1024
     const logoCvs = document.createElement('canvas')
     logoCvs.width = LW; logoCvs.height = LH
     const lc = logoCvs.getContext('2d')!
+    const RED = '#CC0000'
     lc.clearRect(0, 0, LW, LH)
+
+    // "Coke" — heavy modern bold sans, the dominant mark
     lc.save()
-    lc.font = 'italic bold 92px Georgia, serif'
-    lc.fillStyle = '#CC0000'
-    lc.textAlign = 'center'
-    lc.textBaseline = 'alphabetic'
-    lc.fillText('Diet', LW * 0.5 + 210, LH * 0.31)
+    lc.font          = '900 439px "Helvetica Neue", "Arial Black", Helvetica, Arial, sans-serif'
+    lc.fillStyle     = RED
+    lc.textAlign     = 'center'
+    lc.textBaseline  = 'middle'
+    lc.fillText('Coke', LW * 0.5, LH * 0.27)
     lc.restore()
+
+    // "Diet" — cursive script, perched upper-right above the 'k/e'
     lc.save()
-    lc.font = '700 370px "Dancing Script","Brush Script MT",cursive'
-    lc.strokeStyle = '#CC0000'
-    lc.lineWidth = 24
-    lc.lineJoin = 'round'
-    lc.textAlign = 'center'
-    lc.textBaseline = 'middle'
-    lc.strokeText('Coke', LW * 0.5, LH * 0.63)
-    lc.fillStyle = '#CC0000'
-    lc.fillText('Coke', LW * 0.5, LH * 0.63)
+    lc.font          = '700 173px "Dancing Script","Brush Script MT",cursive'
+    lc.fillStyle     = RED
+    lc.textAlign     = 'center'
+    lc.textBaseline  = 'middle'
+    lc.translate(LW * 0.5 + 240, LH * 0.12)
+    lc.rotate(-0.05)
+    lc.fillText('Diet', 0, 0)
+    lc.restore()
+
+    // Tagline — Diet Coke's classic slogan
+    lc.save()
+    lc.font          = 'italic 52px Georgia, serif'
+    lc.fillStyle     = RED
+    lc.textAlign     = 'center'
+    lc.textBaseline  = 'middle'
+    lc.fillText('just for the taste of it.', LW * 0.5, LH * 0.78)
+    lc.restore()
+
+    // Signature — "Yash Rai" in matching serif, slightly smaller than tagline
+    lc.save()
+    lc.font          = '46px Georgia, serif'
+    lc.fillStyle     = RED
+    lc.textAlign     = 'center'
+    lc.textBaseline  = 'middle'
+    lc.fillText('Yash Rai', LW * 0.5, LH * 0.86)
     lc.restore()
 
     const logoTex = new THREE.CanvasTexture(logoCvs)
@@ -190,7 +209,7 @@ export function DietCokeCan({
     logoTex.offset.x = 0.5
 
     const logoMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(R + 0.003, R + 0.003, 1.80, 128, 1, true),
+      new THREE.CylinderGeometry(R + 0.003, R + 0.003, 2.20, 128, 1, true),
       new THREE.MeshBasicMaterial({
         map: logoTex,
         transparent: true,
@@ -200,23 +219,16 @@ export function DietCokeCan({
         alphaTest: 0.02,
       })
     )
-    logoMesh.position.y = -0.12
+    // Centered on body so canvas-top → top of can, canvas-bottom → bottom of can.
+    logoMesh.position.y = -0.09
     logoMesh.renderOrder = 1
-    canGroup.add(logoMesh)
-
-    const vibePreset = VIBES[vibe]
-    lineMat.uniforms.uColor.value.set(...vibePreset.col)
-    lineMat.uniforms.uBackAlpha.value = vibePreset.back
     logoMesh.visible = vibe === 'Ad'
-    rBase.forEach(r => (r.visible = true))
-    rStructural.forEach(r => (r.visible = density !== 'Minimal'))
-    rGrid.forEach(r => (r.visible = density === 'Grid'))
+    canGroup.add(logoMesh)
 
     const dCtx = displayCanvas.getContext('2d')!
     const eClamped = Math.max(5, Math.min(100, energy))
-    // Match HTML rotation rate: rot += energy * 0.00015 per frame; spinDir + spinDur affect direction/speed
     const rotPerFrame = (eClamped * 0.00015) * (18 / Math.max(4, spinDur)) * spinDir
-    let rot = 0
+    let rot = (phaseDeg * Math.PI) / 180
     let raf = 0
     let mounted = true
 
@@ -227,21 +239,7 @@ export function DietCokeCan({
       canGroup.rotation.y = rot
       renderer.render(scene, camera)
 
-      const gI = 0.22 + eClamped * 0.0038
-      const bL = Math.round(10 + eClamped * 0.13)
-      const bT = Math.round(3 + eClamped * 0.04)
-
       dCtx.clearRect(0, 0, NW, NH)
-      dCtx.save()
-      dCtx.filter = `blur(${bL}px)`
-      dCtx.globalAlpha = gI * 0.8
-      dCtx.drawImage(threeCanvas, 0, 0, NW, NH)
-      dCtx.restore()
-      dCtx.save()
-      dCtx.filter = `blur(${bT}px)`
-      dCtx.globalAlpha = gI
-      dCtx.drawImage(threeCanvas, 0, 0, NW, NH)
-      dCtx.restore()
       dCtx.drawImage(threeCanvas, 0, 0, NW, NH)
     }
     animate()
@@ -250,18 +248,19 @@ export function DietCokeCan({
       mounted = false
       cancelAnimationFrame(raf)
       renderer.dispose()
-      lineMat.dispose()
+      rimMat.dispose()
+      lathe.dispose()
       logoTex.dispose()
       ;(logoMesh.material as THREE.Material).dispose()
       logoMesh.geometry.dispose()
       canGroup.traverse(obj => {
-        const line = obj as THREE.Line
-        if (line.geometry) line.geometry.dispose()
+        const mesh = obj as THREE.Mesh
+        if (mesh.geometry && mesh !== logoMesh) mesh.geometry.dispose()
       })
       if (threeCanvas.parentNode) threeCanvas.parentNode.removeChild(threeCanvas)
       if (displayCanvas.parentNode) displayCanvas.parentNode.removeChild(displayCanvas)
     }
-  }, [width, height, vibe, energy, density, spinDir, spinDur])
+  }, [width, height, vibe, energy, spinDir, spinDur, phaseDeg])
 
   return (
     <div

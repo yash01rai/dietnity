@@ -9,8 +9,8 @@ interface ProgressBarProps {
 
 export function ProgressBar({ current, total }: ProgressBarProps) {
   return (
-    <div className="w-full mb-8">
-      <p className="font-mono text-xs uppercase tracking-[0.12em] text-steel mb-3">
+    <div className="w-full mb-4">
+      <p className="font-mono text-xs uppercase tracking-[0.12em] text-steel mb-2">
         Question {current + 1} of {total}
       </p>
       <div

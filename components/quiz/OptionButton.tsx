@@ -46,7 +46,7 @@ export function OptionButton({ option, onSelect, disabled = false, instanceId = 
       onClick={triggerSelect}
       onKeyDown={handleKeyDown}
       disabled={disabled}
-      className="w-full glass-frost text-left px-5 py-4 min-h-[56px] font-body text-frost cursor-pointer focus-ice"
+      className="w-full glass-frost text-left px-5 py-2.5 min-h-[44px] font-body text-frost cursor-pointer focus-ice"
       style={{
         borderRadius: 16,
         opacity: disabled ? 0.5 : 1,

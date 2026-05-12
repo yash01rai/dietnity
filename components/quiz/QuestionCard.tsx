@@ -23,13 +23,13 @@ export function QuestionCard({ question, onAnswer, disabled = false }: QuestionC
       transition={{ duration: duration.base, ease: ease.bloom }}
       className="w-full"
     >
-      <div className="mb-8">
-        <FrostReveal delay={0.05} className="font-display font-bold text-2xl md:text-3xl text-glacier leading-tight" style={{ letterSpacing: '-0.03em' }}>
+      <div className="mb-5">
+        <FrostReveal delay={0.05} className="font-display font-bold text-xl md:text-2xl text-glacier leading-tight" style={{ letterSpacing: '-0.03em' }}>
           {question.prompt}
         </FrostReveal>
       </div>
 
-      <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-2">
         {question.options.map((option, i) => (
           <motion.div
             key={option.id}

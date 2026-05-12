@@ -55,8 +55,8 @@ export default function QuizPage() {
   const currentQuestion = questions[currentIndex]
 
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center px-4 py-8">
-      <div className="glass-ice w-full max-w-2xl px-6 py-8 md:px-10 md:py-10">
+    <div className="h-[100dvh] flex flex-col items-center justify-center px-4 py-4 overflow-hidden">
+      <div className="glass-ice w-full max-w-2xl px-6 py-6 md:px-10 md:py-7 max-h-full overflow-auto">
         <ProgressBar current={currentIndex} total={questions.length} />
 
         <div className="flex-1 relative overflow-hidden">
