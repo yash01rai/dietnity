@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Diet Coke</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Dancing+Script:wght@700&display=swap" rel="stylesheet">
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      width: 100%; height: 100%;
+      background: #F6F2E9;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      overflow: hidden;
+    }
+    #three-canvas  { display: none; }
+    #display-canvas { display: block; }
+    #tweaks-root   { position: fixed; inset: 0; pointer-events: none; z-index: 20; }
+    #tweaks-root > * { pointer-events: auto; }
+  </style>
+</head>
+<body style="font-size: 29px">
+  <canvas id="three-canvas"></canvas>
+  <canvas id="display-canvas"></canvas>
+  <div id="tweaks-root"></div>
+
+  <!-- Three.js -->
+  <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+  <!-- React + Babel -->
+  <script src="https://unpkg.com/react@18.3.1/umd/react.development.js"
+    integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js"
+    integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js"
+    integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+  <script type="text/babel" src="tweaks-panel.jsx"></script>
+
+  <!-- Bootstrap window.TWEAKS before everything else -->
+  <script>
+    window.TWEAKS = { vibe: 'Ad', energy: 40, density: 'Structural' };
+  </script>
+
+  <!-- ── Tweaks React app ─────────────────────────────── -->
+  <script type="text/babel">
+    const TWEAK_DEFAULTS = /*EDITMODE-BEGIN*/{
+      "vibe": "Ad",
+      "energy": 90,
+      "density": "Minimal"
+    }/*EDITMODE-END*/;
+
+    // Keep window.TWEAKS in sync so Three.js reads it every frame
+    window.TWEAKS = { ...TWEAK_DEFAULTS };
+
+    function TweaksApp() {
+      const [t, setTweak] = useTweaks(TWEAK_DEFAULTS);
+      React.useEffect(() => { window.TWEAKS = t; }, [t]);
+      return (
+        <TweaksPanel>
+          <TweakSection label="Vibe" />
+          <TweakRadio
+            label="Character"
+            value={t.vibe}
+            options={['Ad', 'Blueprint', 'Ghost']}
+            onChange={v => setTweak('vibe', v)}
+          />
+          <TweakSection label="Motion + Glow" />
+          <TweakSlider
+            label="Energy"
+            value={t.energy}
+            min={5} max={100} step={1}
+            onChange={v => setTweak('energy', v)}
+          />
+          <TweakSection label="Structure" />
+          <TweakRadio
+            label="Line density"
+            value={t.density}
+            options={['Minimal', 'Structural', 'Grid']}
+            onChange={v => setTweak('density', v)}
+          />
+        </TweaksPanel>
+      );
+    }
+
+    // tweaks-panel.jsx loads async via Babel standalone.
+    // Register a callback it will fire once its window exports are ready.
+    // If it already ran (cache hit), mount immediately.
+    window.__onTweaksPanelReady = function() {
+      ReactDOM.createRoot(document.getElementById('tweaks-root'))
+        .render(React.createElement(TweaksApp, null));
+    };
+    if (typeof TweaksPanel !== 'undefined') {
+      window.__onTweaksPanelReady();
+    }
+  </script>
+
+  <!-- ── Three.js animation ──────────────────────────── -->
+  <script>
+    document.fonts.ready.then(() => setTimeout(init, 250));
+
+    function init() {
+      const NW = 1080, NH = 1920;
+      const threeCanvas   = document.getElementById('three-canvas');
+      const displayCanvas = document.getElementById('display-canvas');
+      let dW = 0, dH = 0;
+
+      const updateSize = () => {
+        const vw = window.innerWidth, vh = window.innerHeight;
+        if (vw / vh < NW / NH) { dW = vw;  dH = Math.round(vw * NH / NW); }
+        else                   { dH = vh;  dW = Math.round(vh * NW / NH); }
+        displayCanvas.width  = dW;
+        displayCanvas.height = dH;
+        displayCanvas.style.width  = dW + 'px';
+        displayCanvas.style.height = dH + 'px';
+      };
+      updateSize();
+      window.addEventListener('resize', updateSize);
+
+      /* ── Three.js renderer ────────────────────────── */
+      threeCanvas.width  = NW;
+      threeCanvas.height = NH;
+      const renderer = new THREE.WebGLRenderer({
+        canvas: threeCanvas, antialias: true,
+        alpha: true, premultipliedAlpha: false
+      });
+      renderer.setSize(NW, NH);
+      renderer.setClearColor(0x000000, 0);
+
+      const scene  = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(28, NW / NH, 0.1, 100);
+      camera.position.set(0, 0, 6);
+
+      /* ── Depth-fade line shader ────────────────────
+         uColor    — line colour (white / blue / ghost)
+         uBackAlpha — alpha for back-facing lines (~0.04–0.18)
+         depthTest: false → both faces render always
+         → transparent wireframe see-through effect
+      ─────────────────────────────────────────────── */
+      const lineMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uColor:     { value: new THREE.Vector3(1, 1, 1) },
+          uBackAlpha: { value: 0.12 }
+        },
+        vertexShader: `
+          varying float vViewZ;
+          void main() {
+            vec4 mv = modelViewMatrix * vec4(position, 1.0);
+            vViewZ  = mv.z;
+            gl_Position = projectionMatrix * mv;
+          }
+        `,
+        fragmentShader: `
+          uniform vec3  uColor;
+          uniform float uBackAlpha;
+          varying float vViewZ;
+          void main() {
+            // camera z=6, can R=0.5 → front ≈ -5.5, back ≈ -6.5
+            float t = smoothstep(-6.65, -5.35, vViewZ);
+            gl_FragColor = vec4(uColor, mix(uBackAlpha, 1.0, t));
+          }
+        `,
+        transparent: true,
+        depthTest:   false,
+        depthWrite:  false
+      });
+
+      const canGroup = new THREE.Group();
+      scene.add(canGroup);
+
+      const mkRing = (y, r, segs = 128) => {
+        const pts = Array.from({ length: segs + 1 }, (_, i) => {
+          const a = (i / segs) * Math.PI * 2;
+          return new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r);
+        });
+        return new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints(pts), lineMat);
+      };
+      const mkLine = pts =>
+        new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), lineMat);
+
+      /* ── Can profile [y, radius] ──────────────────
+         Slim 330 ml Diet Coke — shorter shoulder,
+         straight body, quick taper to top rim.
+      ─────────────────────────────────────────────── */
+      const R = 0.50;
+      const profile = [
+        [-1.40,  0.001],   // centre bottom
+        [-1.40,  0.220],   // bottom disc edge
+        [-1.380, 0.440],   // bottom bevel
+        [-1.300, R    ],   // body start
+        [-1.255, R    ],   // body straight start
+        //──── long cylindrical body ────
+        [ 1.010, R    ],   // body end
+        //──── quick shoulder taper ─────
+        [ 1.075, 0.488],
+        [ 1.175, 0.440],
+        [ 1.260, 0.396],
+        [ 1.300, 0.388],   // top rim
+        [ 1.300, 0.001],   // centre top
+      ];
+
+      /* 12 vertical profile lines — clean, not grid-like */
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        canGroup.add(mkLine(
+          profile.map(([y, r]) => new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r))
+        ));
+      }
+
+      /* always-on fixtures */
+      canGroup.add(mkRing(-1.40, 0.220));   // bottom disc
+      // top spokes ×4
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2;
+        canGroup.add(mkLine([
+          new THREE.Vector3(0, 1.30, 0),
+          new THREE.Vector3(Math.cos(a) * 0.388, 1.30, Math.sin(a) * 0.388)
+        ]));
+      }
+      // bottom spokes ×4
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2;
+        canGroup.add(mkLine([
+          new THREE.Vector3(0, -1.40, 0),
+          new THREE.Vector3(Math.cos(a) * 0.220, -1.40, Math.sin(a) * 0.220)
+        ]));
+      }
+
+      /* ── Three density tiers ──────────────────────
+         BASE       → always visible
+         STRUCTURAL → Base + Structural (default)
+         GRID       → everything
+      ─────────────────────────────────────────────── */
+
+      // Base rings: label boundaries only
+      const rBase = [
+        mkRing(-0.82, R),   // label lower
+        mkRing( 0.82, R),   // label upper
+      ];
+
+      // Structural rings: body bottom + shoulder + neck + top rim
+      const rStructural = [
+        mkRing(-1.255, R    ),   // body start
+        mkRing( 1.010, R    ),   // shoulder junction
+        mkRing( 1.260, 0.396),   // neck
+        mkRing( 1.300, 0.388),   // top rim
+      ];
+
+      // Grid rings: dense even spacing + shoulder intermediates
+      const rGrid = [];
+      for (let y = -1.10; y <= 1.01; y += 0.22)
+        rGrid.push(mkRing(parseFloat(y.toFixed(3)), R));
+      rGrid.push(mkRing(1.075, 0.488));
+      rGrid.push(mkRing(1.175, 0.440));
+
+      [...rBase, ...rStructural, ...rGrid].forEach(r => canGroup.add(r));
+
+      /* ── Logo texture ─────────────────────────────
+         2048 × 1024 canvas wraps once around cylinder.
+         offset.x = 0.5 → canvas centre = camera face.
+         Stroke + fill for the thick Coke script look.
+      ─────────────────────────────────────────────── */
+      const LW = 2048, LH = 1024;
+      const logoCvs = Object.assign(
+        document.createElement('canvas'), { width: LW, height: LH }
+      );
+      const lc = logoCvs.getContext('2d');
+      lc.clearRect(0, 0, LW, LH);
+
+      // "Diet" — small italic
+      lc.save();
+      lc.font          = 'italic bold 92px Georgia, serif';
+      lc.fillStyle     = '#CC0000';
+      lc.textAlign     = 'center';
+      lc.textBaseline  = 'alphabetic';
+      lc.fillText('Diet', LW * 0.5 + 210, LH * 0.31);
+      lc.restore();
+
+      // "Coke" — large, bold, thick script
+      lc.save();
+      lc.font          = '700 370px "Dancing Script","Brush Script MT",cursive';
+      lc.strokeStyle   = '#CC0000';
+      lc.lineWidth     = 24;
+      lc.lineJoin      = 'round';
+      lc.textAlign     = 'center';
+      lc.textBaseline  = 'middle';
+      lc.strokeText('Coke', LW * 0.5, LH * 0.63);
+      lc.fillStyle     = '#CC0000';
+      lc.fillText('Coke',   LW * 0.5, LH * 0.63);
+      lc.restore();
+
+      const logoTex    = new THREE.CanvasTexture(logoCvs);
+      logoTex.wrapS    = THREE.RepeatWrapping;
+      logoTex.offset.x = 0.5;   // canvas centre → +Z face
+
+      const logoMesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(R + 0.003, R + 0.003, 1.80, 128, 1, true),
+        new THREE.MeshBasicMaterial({
+          map: logoTex, transparent: true,
+          side: THREE.FrontSide,
+          depthTest: false, depthWrite: false,
+          alphaTest: 0.02
+        })
+      );
+      logoMesh.position.y  = -0.12;
+      logoMesh.renderOrder = 1;
+      canGroup.add(logoMesh);
+
+      /* ── Vibe presets ─────────────────────────────
+         Ad        — white lines, red logo, normal glow
+         Blueprint — steel-blue lines, logo off, all rings
+         Ghost     — cool tint, near-invisible back lines
+      ─────────────────────────────────────────────── */
+      const VIBES = {
+        'Ad':        { col: [1.00, 1.00, 1.00], back: 0.12 },
+        'Blueprint': { col: [0.55, 0.80, 1.00], back: 0.20 },
+        'Ghost':     { col: [0.82, 0.96, 1.00], back: 0.03 }
+      };
+
+      /* ── Animation loop ───────────────────────────── */
+      let rot = 0;
+      const dCtx = displayCanvas.getContext('2d');
+
+      (function animate() {
+        requestAnimationFrame(animate);
+
+        const tw     = window.TWEAKS || { vibe: 'Ad', energy: 40, density: 'Structural' };
+        const vibe   = VIBES[tw.vibe]  || VIBES['Ad'];
+        const energy = Math.max(5, Math.min(100, tw.energy || 40));
+
+        // ── Apply vibe to shader ──────────────────
+        lineMat.uniforms.uColor.value.set(vibe.col[0], vibe.col[1], vibe.col[2]);
+        lineMat.uniforms.uBackAlpha.value = vibe.back;
+
+        // Logo only in 'Ad' mode
+        logoMesh.visible = (tw.vibe === 'Ad');
+
+        // ── Ring density ──────────────────────────
+        rBase.forEach(r => r.visible       = true);
+        rStructural.forEach(r => r.visible = tw.density !== 'Minimal');
+        rGrid.forEach(r => r.visible       = tw.density === 'Grid');
+
+        // ── Rotate ────────────────────────────────
+        rot += energy * 0.00015;     // 5→0.00075, 40→0.006, 100→0.015
+        canGroup.rotation.y = rot;
+
+        renderer.render(scene, camera);
+
+        // ── Glow composite (energy-driven) ────────
+        const gI  = 0.22 + energy * 0.0038;   // 0.24 … 0.60
+        const bL  = Math.round(10 + energy * 0.13); // 11 … 23 px
+        const bT  = Math.round(3  + energy * 0.04); //  3 … 7 px
+
+        dCtx.fillStyle = '#F6F2E9';
+        dCtx.fillRect(0, 0, dW, dH);
+
+        dCtx.save();
+        dCtx.filter      = `blur(${bL}px)`;
+        dCtx.globalAlpha = gI * 0.80;
+        dCtx.drawImage(threeCanvas, 0, 0, dW, dH);
+        dCtx.restore();
+
+        dCtx.save();
+        dCtx.filter      = `blur(${bT}px)`;
+        dCtx.globalAlpha = gI;
+        dCtx.drawImage(threeCanvas, 0, 0, dW, dH);
+        dCtx.restore();
+
+        dCtx.drawImage(threeCanvas, 0, 0, dW, dH);   // sharp pass
+      })();
+    }
+  </script>
+</body>
+</html>
